@@ -1,0 +1,95 @@
+#define BLYNK_TEMPLATE_ID "SEU_ID_AQUI"
+#define BLYNK_TEMPLATE_NAME "Smart Silo"
+#define BLYNK_AUTH_TOKEN "SEU_TOKEN_AQUI"
+
+#include <WiFi.h>
+#include <WiFiClient.h>
+#include <BlynkSimpleEsp32.h>
+#include <DHT.h>
+
+// Configurações de Rede
+char auth[] = BLYNK_AUTH_TOKEN;
+char ssid[] = "Jonathan";
+char pass[] = "jojo2016";
+
+// Pinos dos Sensores
+#define DHTPIN 4          // Pino DATA do DHT22
+#define DHTTYPE DHT22
+#define GAS_PIN 34        // Pino Analógico do sensor de Gás (MQ-2)
+
+DHT dht(DHTPIN, DHTTYPE);
+BlynkTimer timer;
+
+// Variáveis de leitura
+float t, h;
+int gas_value;
+
+// Servidor Web Local na porta 80
+WiFiServer server(80);
+
+void sendSensorData() {
+  h = dht.readHumidity();
+  t = dht.readTemperature();
+  gas_value = analogRead(GAS_PIN);
+
+  if (isnan(h) || isnan(t)) {
+    Serial.println("Falha ao ler o sensor DHT!");
+    return;
+  }
+
+  // Envia para o Blynk (V1, V2, V3 são os Virtual Pins no App)
+  Blynk.virtualWrite(V1, t);
+  Blynk.virtualWrite(V2, h);
+  Blynk.virtualWrite(V3, gas_value);
+
+  Serial.printf("Temp: %.1f°C | Umid: %.1f%% | Gás: %d\n", t, h, gas_value);
+}
+
+void setup() {
+  Serial.begin(115200);
+  
+  dht.begin();
+  Blynk.begin(auth, ssid, pass);
+  
+  server.begin();
+  Serial.println("Servidor Local Iniciado");
+
+  // Atualiza os dados a cada 2 segundos
+  timer.setInterval(2000L, sendSensorData);
+}
+
+void loop() {
+  Blynk.run();
+  timer.run();
+  
+  // Lógica do Servidor Web Local
+  WiFiClient client = server.available();
+  if (client) {
+    String currentLine = "";
+    while (client.connected()) {
+      if (client.available()) {
+        char c = client.read();
+        if (c == '\n') {
+          if (currentLine.length() == 0) {
+            // Resposta HTTP padrão
+            client.println("HTTP/1.1 200 OK");
+            client.println("Content-type:text/html");
+            client.println("Connection: close");
+            client.println();
+            
+            // Página Web Simples
+            client.println("<html><head><meta charset='UTF-8'><title>Silo Monitor</title></head>");
+            client.println("<body style='font-family:Arial; text-align:center;'>");
+            client.println("<h1>Monitoramento em Tempo Real</h1>");
+            client.print("<p>Temperatura: <b>"); client.print(t); client.println(" °C</b></p>");
+            client.print("<p>Umidade: <b>"); client.print(h); client.println(" %</b></p>");
+            client.print("<p>Nível de Gás: <b>"); client.print(gas_value); client.println("</b></p>");
+            client.println("</body></html>");
+            break;
+          } else { currentLine = ""; }
+        } else if (c != '\r') { currentLine += c; }
+      }
+    }
+    client.stop();
+  }
+}
